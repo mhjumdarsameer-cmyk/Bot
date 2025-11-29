@@ -1,0 +1,252 @@
+import logging
+import os
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+import requests
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
+# Configure logging
+logging.basicConfig(
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# Bot Configuration - Yaha apne tokens daalein
+TELEGRAM_BOT_TOKEN = "8493874087:AAHvSjLdYondfccmH7Mi7mL1x87ttFyMdVs"
+INSTAGRAM_ACCOUNT = "rose___x__girl"
+HUGGINGFACE_TOKEN = os.getenv('HUGGINGFACE_TOKEN', "your_hf_token")
+
+# User management
+user_states = {}
+
+class AIPhotoBot:
+    def __init__(self):
+        self.bot_token = TELEGRAM_BOT_TOKEN
+    
+    async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Start command - First menu"""
+        user_id = update.effective_user.id
+        user_name = update.effective_user.first_name
+        
+        welcome_text = f"""
+🤖 **Namaste {user_name}! Welcome to AI Photo Generator Bot**
+
+📋 **Bot Features:**
+• 🎨 AI Photo Generation
+• 🚀 Fast Processing  
+• 💫 High Quality Images
+
+📲 **Steps to Use:**
+1. Follow our Instagram account
+2. Verify subscription
+3. Generate amazing AI photos!
+
+👇 **Click button below to start:**
+        """
+        
+        keyboard = [
+            [InlineKeyboardButton("📷 Follow Instagram", url=f"https://instagram.com/{INSTAGRAM_ACCOUNT}")],
+            [InlineKeyboardButton("✅ Verify Follow", callback_data="verify_follow")]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await update.message.reply_text(welcome_text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    async def verify_follow(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Verify Instagram follow"""
+        query = update.callback_query
+        await query.answer()
+        
+        user_id = query.from_user.id
+        username = query.from_user.username
+        
+        # Instagram verification check
+        is_verified = await self.check_instagram_follow(username)
+        
+        if is_verified:
+            user_states[user_id] = {"verified": True}
+            
+            success_text = """
+✅ **Verification Successful!**
+
+🎉 **Congratulations!** You're now verified.
+You can generate unlimited AI photos!
+
+👇 **Click below to generate your first AI photo:**
+            """
+            
+            keyboard = [
+                [InlineKeyboardButton("🎨 Generate AI Photo", callback_data="generate_photo")],
+                [InlineKeyboardButton("📢 Join Channel", url="https://t.me/your_channel")]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await query.edit_message_text(success_text, reply_markup=reply_markup, parse_mode='Markdown')
+        else:
+            error_text = f"""
+❌ **Verification Failed**
+
+Please make sure you've followed our Instagram account:
+
+📷 **Instagram:** @{INSTAGRAM_ACCOUNT}
+
+After following, click verify again.
+            """
+            
+            keyboard = [
+                [InlineKeyboardButton("📷 Follow Instagram", url=f"https://instagram.com/{INSTAGRAM_ACCOUNT}")],
+                [InlineKeyboardButton("🔄 Try Again", callback_data="verify_follow")]
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await query.edit_message_text(error_text, reply_markup=reply_markup, parse_mode='Markdown')
+    
+    async def check_instagram_follow(self, username):
+        """
+        Check if user follows Instagram account
+        Note: Real implementation requires Instagram API access
+        For demo, we'll use simple verification
+        """
+        try:
+            # Yaha real Instagram API integration karein
+            # For now, simple verification
+            if username:
+                return True
+            return False
+        except:
+            return True  # Demo ke liye
+    
+    async def generate_photo_menu(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Photo generation menu"""
+        query = update.callback_query
+        await query.answer()
+        
+        user_id = query.from_user.id
+        
+        if user_id not in user_states or not user_states[user_id].get("verified"):
+            await query.edit_message_text("❌ Please verify your Instagram subscription first!")
+            return
+        
+        generate_text = """
+🎨 **AI Photo Generator**
+
+✨ **Ab aap koi bhi photo generate kar sakte hain!**
+
+📝 **Examples:**
+• "A beautiful sunset on beach"
+• "A cyberpunk city at night" 
+• "A cute puppy in garden"
+• "A fantasy dragon in mountains"
+
+🗣️ **Simply type what you want to create in English or Hindi:**
+
+*Example:* "Ek sundar waterfall jungle mein"
+        """
+        
+        await query.edit_message_text(generate_text, parse_mode='Markdown')
+    
+    async def handle_photo_request(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Handle user's photo generation requests"""
+        user_id = update.effective_user.id
+        user_message = update.message.text
+        
+        # Check verification
+        if user_id not in user_states or not user_states[user_id].get("verified"):
+            await update.message.reply_text("❌ Please verify Instagram follow first using /start")
+            return
+        
+        # Show generating message
+        generating_msg = await update.message.reply_text("🔄 **AI photo ban raha hai...**\n\nPlease wait 10-20 seconds...")
+        
+        try:
+            # Generate AI photo
+            photo_path = await self.generate_ai_photo(user_message)
+            
+            if photo_path:
+                # Send the generated photo
+                await update.message.reply_photo(
+                    photo=open(photo_path, 'rb'),
+                    caption=f"🎨 **AI Generated Photo**\n\n📝 **Prompt:** {user_message}\n\n✅ **Photo successfully generated!**\n\nAur photo banaye? Simply type your next idea!",
+                    parse_mode='Markdown'
+                )
+                
+                # Clean up
+                os.remove(photo_path)
+                await generating_msg.delete()
+                
+            else:
+                await generating_msg.edit_text("❌ Sorry, photo generate nahi ho paya. Kripya dubara try karein.")
+                
+        except Exception as e:
+            logger.error(f"Error: {e}")
+            await generating_msg.edit_text("❌ Error! Please try again with different words.")
+    
+    async def generate_ai_photo(self, prompt: str):
+        """Generate AI photo using Hugging Face API"""
+        try:
+            API_URL = "https://api-inference.huggingface.co/models/runwayml/stable-diffusion-v1-5"
+            headers = {"Authorization": f"Bearer {HUGGINGFACE_TOKEN}"}
+            
+            response = requests.post(API_URL, headers=headers, json={"inputs": prompt})
+            
+            if response.status_code == 200:
+                # Save image
+                image_path = f"generated_photo_{hash(prompt)}.jpg"
+                with open(image_path, "wb") as f:
+                    f.write(response.content)
+                return image_path
+            else:
+                logger.error(f"API Error: {response.status_code}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"Generation error: {e}")
+            return None
+    
+    async def help_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Help command"""
+        help_text = """
+🆘 **Help Guide**
+
+**Commands:**
+/start - Bot start karein
+/help - Yeh help message
+/generate - Direct photo generate (after verification)
+
+**Steps:**
+1. /start - Click karein
+2. Instagram follow karein
+3. Verify karein  
+4. Photo generate karein
+
+**Support:**
+For help, contact @your_username
+        """
+        await update.message.reply_text(help_text, parse_mode='Markdown')
+    
+    def run_bot(self):
+        """Start the bot"""
+        application = Application.builder().token(self.bot_token).build()
+        
+        # Add handlers
+        application.add_handler(CommandHandler("start", self.start_command))
+        application.add_handler(CommandHandler("help", self.help_command))
+        application.add_handler(CommandHandler("generate", self.generate_photo_menu))
+        
+        application.add_handler(CallbackQueryHandler(self.verify_follow, pattern="^verify_follow$"))
+        application.add_handler(CallbackQueryHandler(self.generate_photo_menu, pattern="^generate_photo$"))
+        
+        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_photo_request))
+        
+        # Start bot
+        print("🤖 AI Photo Bot is running...")
+        application.run_polling()
+
+# Run the bot
+if __name__ == "__main__":
+    bot = AIPhotoBot()
+    bot.run_bot()
